@@ -1,0 +1,21 @@
+{
+  "pullRequest": "https://github.com/parth-patel010/StorByte/pull/30",
+  "sourceHead": "845584e59b58eefec4803d85f508b62df97a3732",
+  "sourceParent": "f61eb4b7bf8069da1cf156092175635d8e863200",
+  "sourceGitBlobs": {
+    "apps/desktop/src/pages/HomePage.tsx": "4e7028528f35f66e08db05bd868f80f43f40e306",
+    "apps/desktop/src/lib/fileListSort.ts": "c5fed579ded455ed58d2e2725980ee8a311c15d3",
+    "apps/desktop/tests/fileListSort.test.mjs": "2a4a88d676b6724e34c36aedf1cae6cf80707e8a"
+  },
+  "screenshots": {
+    "folder-list.png": {
+      "sha256": "0cbd48a6605a4fc8d2964ef7a613a75cf46930f70ea48f197a22db9955ad755e",
+      "bytes": 50334
+    },
+    "search-results.png": {
+      "sha256": "50ffe066ada94ed0f8d74ea34527392dc26eba70c724e241608996a0f75d1abd",
+      "bytes": 45274
+    }
+  },
+  "environment": "Chromium against the production desktop web build with a mocked Tauri/Drive boundary and synthetic data. Native Windows integration not exercised."
+}
