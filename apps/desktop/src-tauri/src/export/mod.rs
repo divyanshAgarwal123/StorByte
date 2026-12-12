@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use crate::config::load_settings;
 use crate::metadata::{normalize_virtual_path, MetadataDb};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StorbyteLink {
     pub v: u32,
@@ -80,15 +83,32 @@ pub fn open_link(db: &MetadataDb, path: &Path) -> Result<()> {
     let link = read_storbyte_link(path)?;
     let settings = load_settings();
     let drive = settings.drive_letter.chars().next().unwrap_or('V');
-    // Prefer indexed virtual path; fall back to lookup by remote id.
-    let vpath = if db.get_node_by_path(&link.virtual_path)?.is_some() {
-        link.virtual_path.clone()
-    } else {
-        link.virtual_path.clone()
-    };
+    let vpath = resolve_link_virtual_path(db, &link)?;
     let windows_path = format!("{drive}:{}", vpath.replace('/', "\\"));
     open::that(&windows_path).with_context(|| format!("open {windows_path}"))?;
     Ok(())
+}
+
+fn resolve_link_virtual_path(db: &MetadataDb, link: &StorbyteLink) -> Result<String> {
+    let account = db.get_account(&link.account_id)?;
+    if !account.is_some_and(|account| account.status != "disconnected") {
+        return Err(anyhow!(
+            "the StorByte account for this link is missing or disconnected"
+        ));
+    }
+
+    // A different file may now occupy the original path.
+    let saved_node = db.get_node_by_path(&link.virtual_path)?.filter(|node| {
+        !node.is_directory && node.account_id == link.account_id && node.remote_id == link.remote_id
+    });
+    if let Some(node) = saved_node {
+        return Ok(node.virtual_path);
+    }
+
+    db.get_node_by_remote(&link.account_id, &link.remote_id)?
+        .filter(|node| !node.is_directory)
+        .map(|node| node.virtual_path)
+        .ok_or_else(|| anyhow!("the file for this StorByte link is no longer indexed"))
 }
 
 fn sanitize_filename(name: &str) -> String {
