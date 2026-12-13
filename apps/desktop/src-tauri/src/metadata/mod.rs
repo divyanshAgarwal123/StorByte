@@ -3,7 +3,7 @@ use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
 use crate::config::data_dir;
@@ -91,8 +91,16 @@ impl MetadataDb {
         Ok(db)
     }
 
+    fn lock_connection(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.conn.lock().map_err(|_| {
+            anyhow::anyhow!(
+                "cannot access the metadata database: SQLite connection mutex is poisoned"
+            )
+        })
+    }
+
     fn migrate(&self) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         conn.execute_batch(
             r#"
             PRAGMA journal_mode=WAL;
@@ -136,7 +144,7 @@ impl MetadataDb {
     }
 
     pub fn upsert_account(&self, account: &AccountRow) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         conn.execute(
             r#"
             INSERT INTO accounts (id, email, provider, status, priority, quota_bytes, usage_bytes, last_indexed_at)
@@ -164,7 +172,7 @@ impl MetadataDb {
     }
 
     pub fn list_accounts(&self) -> Result<Vec<AccountRow>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         let mut stmt = conn.prepare(
             "SELECT id, email, provider, status, priority, quota_bytes, usage_bytes, last_indexed_at, change_page_token, drive_root_id FROM accounts ORDER BY priority, email",
         )?;
@@ -188,14 +196,14 @@ impl MetadataDb {
     }
 
     pub fn delete_account(&self, account_id: &str) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         conn.execute("DELETE FROM nodes WHERE account_id=?1", params![account_id])?;
         conn.execute("DELETE FROM accounts WHERE id=?1", params![account_id])?;
         Ok(())
     }
 
     pub fn set_account_status(&self, account_id: &str, status: &str) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         conn.execute(
             "UPDATE accounts SET status=?1 WHERE id=?2",
             params![status, account_id],
@@ -212,7 +220,7 @@ impl MetadataDb {
 
     pub fn update_node_size(&self, node_id: i64, size: i64) -> Result<()> {
         let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         conn.execute(
             "UPDATE nodes SET size=?1, modified_at=?2, last_indexed=?2 WHERE id=?3",
             params![size, now, node_id],
@@ -228,7 +236,7 @@ impl MetadataDb {
         modified_at: Option<&str>,
     ) -> Result<()> {
         let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         conn.execute(
             "UPDATE nodes SET remote_id=?1, size=?2, modified_at=COALESCE(?3, ?4), last_indexed=?4 WHERE id=?5",
             params![remote_id, size, modified_at, now, node_id],
@@ -238,7 +246,7 @@ impl MetadataDb {
 
     pub fn rename_node(&self, node_id: i64, new_name: &str, new_path: &str) -> Result<()> {
         let path = normalize_virtual_path(new_path);
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         conn.execute(
             "UPDATE nodes SET name=?1, virtual_path=?2 WHERE id=?3",
             params![new_name, path, node_id],
@@ -257,7 +265,7 @@ impl MetadataDb {
         let old = normalize_virtual_path(old_path);
         let newp = normalize_virtual_path(new_path);
         let safe_name = sanitize_name(new_name);
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         let tx = conn.unchecked_transaction()?;
         tx.execute(
             "UPDATE nodes SET name=?1, virtual_path=?2 WHERE id=?3",
@@ -279,7 +287,7 @@ impl MetadataDb {
 
     pub fn delete_node_by_path(&self, virtual_path: &str) -> Result<()> {
         let path = normalize_virtual_path(virtual_path);
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         // Delete node and descendants by path prefix
         conn.execute(
             "DELETE FROM nodes WHERE virtual_path=?1 OR virtual_path LIKE ?2",
@@ -291,7 +299,7 @@ impl MetadataDb {
     /// Sum file sizes under a path (for optimistic quota adjust on local delete).
     pub fn sum_file_bytes_under_path(&self, virtual_path: &str) -> Result<(String, i64)> {
         let path = normalize_virtual_path(virtual_path);
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         let account_id: String = conn.query_row(
             "SELECT account_id FROM nodes WHERE virtual_path=?1",
             params![path],
@@ -337,7 +345,7 @@ impl MetadataDb {
 
     pub fn get_node_by_path(&self, virtual_path: &str) -> Result<Option<NodeRow>> {
         let path = normalize_virtual_path(virtual_path);
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         conn.query_row(
             r#"SELECT id, parent_id, name, virtual_path, is_directory, size, mime_type,
                       remote_id, account_id, etag, modified_at, last_indexed
@@ -370,7 +378,7 @@ impl MetadataDb {
             return Ok(Vec::new());
         }
         let like = format!("%{}%", q.replace('%', "").replace('_', ""));
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         let mut stmt = conn.prepare(
             r#"SELECT id, parent_id, name, virtual_path, is_directory, size, mime_type,
                       remote_id, account_id, etag, modified_at, last_indexed
@@ -388,7 +396,7 @@ impl MetadataDb {
 
     pub fn list_children(&self, parent_path: &str) -> Result<Vec<NodeRow>> {
         let parent = self.get_node_by_path(parent_path)?;
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         let sql = r#"SELECT id, parent_id, name, virtual_path, is_directory, size, mime_type,
                             remote_id, account_id, etag, modified_at, last_indexed
                      FROM nodes WHERE parent_id=?1
@@ -429,7 +437,7 @@ impl MetadataDb {
         account_id: Option<&str>,
     ) -> Result<Option<NodeRow>> {
         let safe = sanitize_name(name);
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         let dir = if is_directory { 1i64 } else { 0i64 };
         if let Some(aid) = account_id {
             let mut stmt = conn.prepare(
@@ -462,7 +470,7 @@ impl MetadataDb {
             return Ok(n.id);
         }
         let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         conn.execute(
             "INSERT INTO nodes (parent_id, name, virtual_path, is_directory, size, mime_type, remote_id, account_id, last_indexed)
              VALUES (NULL, '', char(92), 1, 0, 'inode/directory', 'root', ?1, ?2)",
@@ -472,7 +480,7 @@ impl MetadataDb {
     }
 
     pub fn clear_account_nodes(&self, account_id: &str) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         // Use char(92) ('\') so we never mis-escape the root path in SQL string literals.
         conn.execute(
             "DELETE FROM nodes WHERE account_id=?1 AND virtual_path != char(92)",
@@ -483,20 +491,20 @@ impl MetadataDb {
 
     /// Full wipe of indexed nodes (keeps root). Used before a clean sync.
     pub fn clear_all_nodes_except_root(&self) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         conn.execute("DELETE FROM nodes WHERE virtual_path != char(92)", [])?;
         Ok(())
     }
 
     pub fn count_nodes(&self) -> Result<i64> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM nodes", [], |r| r.get(0))?;
         Ok(n)
     }
 
     /// True when at least one account finished a metadata sync.
     pub fn any_account_indexed(&self) -> Result<bool> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         let n: i64 = conn.query_row(
             "SELECT COUNT(*) FROM accounts WHERE last_indexed_at IS NOT NULL AND status != 'disconnected'",
             [],
@@ -518,7 +526,7 @@ impl MetadataDb {
         modified_at: Option<&str>,
         etag: Option<&str>,
     ) -> Result<(i64, String)> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         insert_node_on_conn(
             &conn,
             parent_id,
@@ -536,7 +544,7 @@ impl MetadataDb {
 
     /// Insert many metadata rows in a single SQLite transaction (no file contents).
     pub fn insert_nodes_batch(&self, batch: &[PendingNode]) -> Result<Vec<(i64, String)>> {
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.lock_connection()?;
         let tx = conn.transaction()?;
         let mut out = Vec::with_capacity(batch.len());
         for item in batch {
@@ -561,7 +569,7 @@ impl MetadataDb {
 
     /// Fast metadata batch insert for fresh sync (no per-row path probing).
     pub fn insert_nodes_batch_fast(&self, batch: &[PendingNode]) -> Result<Vec<(i64, String)>> {
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.lock_connection()?;
         let tx = conn.transaction()?;
         let now = Utc::now().to_rfc3339();
         let mut out = Vec::with_capacity(batch.len());
@@ -595,7 +603,7 @@ impl MetadataDb {
 
     pub fn mark_indexed(&self, account_id: &str) -> Result<()> {
         let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         conn.execute(
             "UPDATE accounts SET last_indexed_at=?1, status='connected' WHERE id=?2",
             params![now, account_id],
@@ -605,7 +613,7 @@ impl MetadataDb {
 
     pub fn touch_node_indexed(&self, node_id: i64) -> Result<()> {
         let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         conn.execute(
             "UPDATE nodes SET last_indexed=?1, children_synced_at=?1 WHERE id=?2",
             params![now, node_id],
@@ -614,7 +622,7 @@ impl MetadataDb {
     }
 
     pub fn get_change_page_token(&self, account_id: &str) -> Result<Option<String>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         let v: Option<String> = conn
             .query_row(
                 "SELECT change_page_token FROM accounts WHERE id=?1",
@@ -627,7 +635,7 @@ impl MetadataDb {
     }
 
     pub fn set_change_page_token(&self, account_id: &str, token: &str) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         conn.execute(
             "UPDATE accounts SET change_page_token=?1 WHERE id=?2",
             params![token, account_id],
@@ -636,7 +644,7 @@ impl MetadataDb {
     }
 
     pub fn get_drive_root_id(&self, account_id: &str) -> Result<Option<String>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         Ok(conn
             .query_row(
                 "SELECT drive_root_id FROM accounts WHERE id=?1",
@@ -648,7 +656,7 @@ impl MetadataDb {
     }
 
     pub fn set_drive_root_id(&self, account_id: &str, root_id: &str) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         conn.execute(
             "UPDATE accounts SET drive_root_id=?1 WHERE id=?2",
             params![root_id, account_id],
@@ -661,7 +669,7 @@ impl MetadataDb {
         account_id: &str,
         remote_id: &str,
     ) -> Result<Option<NodeRow>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         conn.query_row(
             r#"SELECT id, parent_id, name, virtual_path, is_directory, size, mime_type,
                       remote_id, account_id, etag, modified_at, last_indexed
@@ -677,7 +685,7 @@ impl MetadataDb {
         let Some(node) = self.get_node_by_remote(account_id, remote_id)? else {
             return Ok(0);
         };
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         let like = format!("{}\\%", node.virtual_path);
         let n = conn.execute(
             "DELETE FROM nodes WHERE account_id=?1 AND (virtual_path = ?2 OR virtual_path LIKE ?3)",
@@ -687,7 +695,7 @@ impl MetadataDb {
     }
 
     pub fn clear_children_synced(&self, node_id: i64) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         conn.execute(
             "UPDATE nodes SET children_synced_at=NULL WHERE id=?1",
             params![node_id],
@@ -698,7 +706,7 @@ impl MetadataDb {
     /// True when folder children should be refreshed from Drive (missing stamp or older than `max_age_secs`).
     pub fn folder_children_stale(&self, virtual_path: &str, max_age_secs: i64) -> Result<bool> {
         let path = normalize_virtual_path(virtual_path);
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         let row: Option<(Option<String>, bool)> = conn
             .query_row(
                 "SELECT children_synced_at, is_directory FROM nodes WHERE virtual_path=?1",
@@ -729,7 +737,7 @@ impl MetadataDb {
         account_id: &str,
         keep_remote_ids: &std::collections::HashSet<String>,
     ) -> Result<usize> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_connection()?;
         let mut stmt = conn.prepare(
             r#"SELECT virtual_path, remote_id FROM nodes
                WHERE parent_id=?1 AND account_id=?2"#,

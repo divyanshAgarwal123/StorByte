@@ -3,6 +3,36 @@ use anyhow::Result;
 
 const ACCOUNT_ID: &str = "account-a";
 
+#[test]
+fn poisoned_connection_returns_errors_without_reusing_the_connection() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let db = MetadataDb::open(&temp.path().join("metadata.sqlite"))?;
+    db.upsert_account(&account())?;
+    assert_eq!(db.list_accounts()?.len(), 1);
+
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = db
+            .lock_connection()
+            .expect("connection starts with a healthy lock");
+        panic!("poison the SQLite connection mutex for this test");
+    }));
+    assert!(poisoned.is_err());
+
+    let read = db
+        .list_accounts()
+        .expect_err("read must return a lock error");
+    let write = db
+        .upsert_account(&account())
+        .expect_err("write must return a lock error");
+    assert_eq!(
+        read.to_string(),
+        "cannot access the metadata database: SQLite connection mutex is poisoned"
+    );
+    assert_eq!(write.to_string(), read.to_string());
+    assert!(db.conn.is_poisoned());
+    Ok(())
+}
+
 fn account() -> AccountRow {
     AccountRow {
         id: ACCOUNT_ID.into(),
