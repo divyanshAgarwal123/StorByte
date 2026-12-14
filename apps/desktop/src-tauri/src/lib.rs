@@ -124,7 +124,7 @@ fn handle_cli() -> bool {
             .with_env_filter(EnvFilter::from_default_env().add_directive("info".parse().unwrap()))
             .try_init();
         if let Ok(db) = metadata::MetadataDb::open_default() {
-            if let Err(e) = export::open_link(&db, &PathBuf::from(&args[2])) {
+            if let Err(e) = export::open_link_cli(&db, &PathBuf::from(&args[2])) {
                 eprintln!("open-link failed: {e}");
             }
         }

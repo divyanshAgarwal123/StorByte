@@ -11,7 +11,15 @@ When OFF:
 
 - Explorer copy/drag performs a normal read/write and downloads bytes to local disk.
 
-Stub format:
+## Folder shortcuts
+
+With zero-bit export enabled, right-click a folder inside the mounted StorByte drive in Windows Explorer and choose **Copy as Storbyte link...**. Windows 11 may show the command under **Show more options**. StorByte saves a `.storbytelink` on the Desktop. The shortcut contains the folder's account and Drive ID, so creating it does not copy the folder's contents.
+
+Double-click the shortcut to open the folder in Explorer. If indexing has caught up with a rename or move, StorByte opens the folder at its updated path. It reports when the account is disconnected, the folder is missing, or the drive needs to be mounted.
+
+Folder shortcuts add `"kind": "folder"` to the version 1 stub. File shortcuts keep their existing format and continue to open without a `kind` field.
+
+## File stub format
 
 ```json
 {
@@ -24,3 +32,4 @@ Stub format:
   "mime": "video/mp4",
   "virtual_path": "\\Videos\\video.mp4"
 }
+```

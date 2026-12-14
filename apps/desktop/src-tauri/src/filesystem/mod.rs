@@ -667,14 +667,7 @@ impl FsShared {
     }
 
     pub fn storbyte_link_for(&self, node: &NodeRow) -> StorbyteLink {
-        link_from_node(
-            &node.account_id,
-            &node.remote_id,
-            &node.name,
-            node.size as u64,
-            node.mime_type.clone(),
-            &node.virtual_path,
-        )
+        link_from_node(node)
     }
 
     /// Upload a local file/folder into `parent_vpath` (Drive + SQLite metadata).

@@ -232,7 +232,7 @@ fn run_host(
         .sector_size(SECTOR_SIZE)
         .sectors_per_allocation_unit(SECTORS_PER_ALLOCATION_UNIT)
         .volume_creation_time(filetime_now())
-        .volume_serial_number(0x53545258) // STRX
+        .volume_serial_number(crate::export::MOUNT_VOLUME_SERIAL)
         // Keep dir/file attrs warm, but refresh volume capacity often so account
         // remove/add updates Explorer free/total space.
         .file_info_timeout(1_000)
@@ -795,7 +795,7 @@ impl FileSystemContext for StorbyteFs {
             .sum();
         out_volume_info.total_size = if total == 0 { 1 << 40 } else { total };
         out_volume_info.free_size = out_volume_info.total_size.saturating_sub(used);
-        let label = std::ffi::OsString::from("Storbyte");
+        let label = std::ffi::OsString::from(crate::export::MOUNT_VOLUME_LABEL);
         out_volume_info.set_volume_label(&label);
         Ok(())
     }
